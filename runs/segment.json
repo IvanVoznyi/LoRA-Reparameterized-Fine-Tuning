@@ -1,0 +1,78 @@
+{
+ "train": [
+  "people_1",
+  "people_2",
+  "people_3",
+  "people_4",
+  "people_5",
+  "people_6",
+  "people_7",
+  "people_8"
+ ],
+ "test": [
+  "people_9",
+  "people_10"
+ ],
+ "base_imagenet": 0.6176,
+ "runs": {
+  "frozen backbone + new head": {
+   "minutes": 0.5628787000974019,
+   "trainable_backbone": 0,
+   "trainable_head": 295169,
+   "final_loss": 0.0952460840344429,
+   "test_iou": 0.7684711794092728,
+   "train_iou": 0.9390273315359238,
+   "imagenet_on": 0.6176
+  },
+  "LoRA r=16 + new head": {
+   "minutes": 1.6259910464286804,
+   "trainable_backbone": 373760,
+   "trainable_head": 295169,
+   "final_loss": 0.058061402291059494,
+   "test_iou": 0.81532859894078,
+   "train_iou": 0.9598964675893796,
+   "imagenet_on": 0.5643,
+   "imagenet_off": 0.6176,
+   "adapter_kb": 2613.00390625
+  },
+  "full fine-tune + new head": {
+   "minutes": 1.8860283136367797,
+   "trainable_backbone": 5108200,
+   "trainable_head": 295169,
+   "final_loss": 0.06315101683139801,
+   "test_iou": 0.8114294353314687,
+   "train_iou": 0.9592867652516361,
+   "imagenet_on": 0.3376
+  },
+  "from scratch": {
+   "minutes": 1.855879282951355,
+   "trainable_backbone": 5108200,
+   "trainable_head": 295169,
+   "final_loss": 0.06707914918661118,
+   "test_iou": 0.6614894127272983,
+   "train_iou": 0.9563766284693478
+  }
+ },
+ "both": {
+  "1": {
+   "minutes": 2.7116727511088055,
+   "trainable_backbone": 373760,
+   "trainable_head": 295169,
+   "final_loss": 0.6157739758491516,
+   "test_iou": 0.789270061961614,
+   "train_iou": 0.9428245748112071,
+   "imagenet_on": 0.6125,
+   "imagenet_off": 0.6176
+  },
+  "4": {
+   "minutes": 2.609361433982849,
+   "trainable_backbone": 373760,
+   "trainable_head": 295169,
+   "final_loss": 2.2658281326293945,
+   "test_iou": 0.775556185559319,
+   "train_iou": 0.9391831992081594,
+   "imagenet_on": 0.6104,
+   "imagenet_off": 0.6176
+  }
+ }
+}

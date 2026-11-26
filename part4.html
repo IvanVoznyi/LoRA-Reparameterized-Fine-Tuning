@@ -1,0 +1,169 @@
+<section class="chapter" id="ch-recipe" data-toc="A recipe from the measurements">
+<div class="col">
+<div class="chapnum">Chapter 19</div>
+<h2>A recipe, from the measurements</h2>
+<p>What the {{x:n_runs}} runs in this tutorial support, in the order to decide it:</p>
+</div>
+<div class="tablewrap"><table>
+<thead><tr><th>Decision</th><th>Start with</th><th>Evidence here</th></tr></thead>
+<tbody>
+<tr><td>Which layers</td><td><strong>Every linear layer in the blocks</strong>: attention and MLP/FFN</td><td>Chapter 14: the biggest single gain on all three models</td></tr>
+<tr><td>Rank</td><td><strong>8 to 16</strong>; 1 to 4 for a small change (new classes for a classifier), more only if a bigger rank measurably helps</td><td>Chapter 12: ViT flat from 1 to 64; LLM gains shrink above 16</td></tr>
+<tr><td>Learning rate</td><td><strong>5 to 10&times; the full fine-tune's</strong>, then sweep a factor of 3 each way</td><td>Chapter 13: the largest effect after the layer choice, and a direct trade against the old task</td></tr>
+<tr><td>Variant</td><td>Plain LoRA with &alpha; = 16; DoRA if you have budget to compare. With LoRA+ or rsLoRA, <strong>lower the learning rate</strong></td><td>Chapter 17: DoRA and PiSSA within a point; LoRA+ and rsLoRA diverged at plain LoRA's best rate</td></tr>
+<tr><td>BatchNorm</td><td><strong>Freeze it in eval mode</strong></td><td>Chapter 16: otherwise the off switch breaks</td></tr>
+<tr><td>Deploy</td><td>Merge for one task; keep separate for many</td><td>Chapters 8 and 18: merge is exact, adapters are small</td></tr>
+<tr><td>When not to use LoRA</td><td>A large shift with plenty of data and one task to serve</td><td>Chapter 15: the full fine-tune was the best new-task score on the LLM and the hybrid</td></tr>
+</tbody></table></div>
+<div class="col"><div class="note trap"><h4>Read this honestly</h4><p>Each number is one run with one seed, on small models (5 to 10 million parameters) and short budgets (2 epochs or 300 steps). Differences under about half a point on the image tasks, or 0.02 in loss, are within noise. The trends that repeat across all three models (layers matter more than rank; adapters off restore the model exactly; the learning rate trades the new task against the old) are the ones to trust.</p></div></div>
+</section>
+
+<section class="chapter" id="ch-which" data-toc="Which method, when">
+<div class="col">
+<div class="chapnum">Chapter 20</div>
+<h2>Which method, when</h2>
+<p>All five methods change a frozen weight with a small trained part; they differ in <em>one</em> thing each. That one thing decides where each one shines. The table sums up the published reasons for each method and what the measurements in this tutorial found; the examples below turn it into everyday decisions.</p>
+</div>
+<div class="tablewrap"><table class="lz-which">
+<thead><tr><th>Method</th><th>What it changes</th><th>Shines when</th><th>Avoid when</th><th>Extra cost</th><th>Measured here</th><th>Turn it on</th></tr></thead>
+<tbody>
+<tr data-k="lora"><td><b>LoRA</b></td><td>&mdash; (the reference: B starts at 0, s = &alpha;/r)</td><td>Almost always the first try. Many tasks on one base model (exact off switch, swap adapters), small GPU memory, shipping a merged model</td><td>A very large shift with plenty of data and only one task: full fine-tuning can still be a little better</td><td>none after merging</td><td>Matched full fine-tuning on the ViT ({{x:vit_all|.1%}} vs {{x:vit_full|.1%}}); off switch exact on all three models</td><td><code>inject(model, targets, r=8)</code></td></tr>
+<tr data-k="rslora"><td><b>rsLoRA</b></td><td>the scale: &alpha;/&radic;r instead of &alpha;/r</td><td>Large ranks (64 and up) for a big change, such as a new language or a large new domain: plain LoRA's scale shrinks so fast that big ranks barely learn</td><td>Small ranks (at r = 1 it is identical to LoRA); keeping plain LoRA's learning rate</td><td>none; lower the learning rate</td><td>At rank 64 on the hybrid: {{x:rs_ok|.1%}} vs {{x:hyb_r64|.1%}} for plain LoRA; diverged at plain LoRA's best learning rate</td><td><code>inject(..., rslora=True)</code></td></tr>
+<tr data-k="dora"><td><b>DoRA</b></td><td>a learned length per output row, outside B&middot;A</td><td>Getting the most out of a small rank: it can stretch a row without turning it, which plain LoRA cannot. Good when you keep many small adapters and want each as close to full fine-tuning as possible</td><td>Training speed is critical: every step builds the full adapted matrix to measure row lengths</td><td>one number per row; a slower step</td><td>Within a point of LoRA on all three models (hybrid {{x:dora_h|.1%}} vs {{x:hyb_r8|.1%}}); the only method that went below the rank-r limit in the chapter 3 widget</td><td><code>inject(..., dora=True)</code></td></tr>
+<tr data-k="pissa"><td><b>PiSSA</b></td><td>the start: A, B take W's strongest directions</td><td>One task, merged and shipped as one model, where the task mostly adjusts what the weight already does strongly: training moves the important directions from the first step</td><td>You need the off switch or several adapters on one shared base: PiSSA edits the frozen weight. Also when the task needs directions W does not use much</td><td>one SVD per layer at the start</td><td>Within a point of LoRA on the hybrid ({{x:pissa_h|.1%}}); stalled in the chapter 3 widget, where the change lay elsewhere; off switch broken by design</td><td><code>inject(..., init="pissa")</code></td></tr>
+<tr data-k="loraplus"><td><b>LoRA+</b></td><td>the optimizer: B learns 16&times; faster than A</td><td>Wide layers and expensive steps, when reaching a good result in fewer steps matters; works on top of any of the other four</td><td>You cannot re-tune the learning rate: at a rate already tuned for LoRA it overshoots</td><td>none; one more setting (the ratio)</td><td>Hybrid at a matched rate: {{x:plus_ok|.1%}} vs {{x:l8_1e3|.1%}} for LoRA; diverged at LoRA's best rate</td><td><code>param_groups(model, lr, b_ratio=16)</code></td></tr>
+</tbody></table></div>
+<div class="col">
+<h3>Five everyday examples</h3>
+<ul class="lz-ex">
+<li><b class="tl">LoRA</b> &middot; <em>A support assistant for 200 customers.</em> One base LLM, one small adapter per customer, loaded per request; switching an adapter off gives the shared model back exactly. Also the right start for &ldquo;my image model should know 10 new product classes&rdquo;.</li>
+<li><b class="tr">rsLoRA</b> &middot; <em>Teaching an English model to write in Ukrainian</em>, or to write a programming language it has never seen. The change is big, so you want rank 128 or 256, and that is exactly where &alpha;/r would make each direction too weak to learn. Start from LoRA's learning rate divided by &radic;r (what chapter 17's matched re-run used: &divide;8 at rank 64) and tune from there.</li>
+<li><b class="td2">DoRA</b> &middot; <em>Twenty small style adapters</em> for an image generator or a chat model, each kept at rank 4 to stay tiny. DoRA's per-row lengths give each small adapter a little more freedom, at the price of slower training steps.</li>
+<li><b class="tp">PiSSA</b> &middot; <em>One fine-tune for maths or code</em> that you will merge and ship as a single model, never switching back. Starting from the weight's strongest directions often converges in fewer steps. Do not use it for the 200-customer assistant: the off switch is gone.</li>
+<li><b class="tx">LoRA+</b> &middot; <em>A large model where every training step costs money.</em> Keep whichever method fits, add the 16&times; learning rate for B, and lower the base learning rate. It only changes how fast you get there.</li>
+</ul>
+<h3>Combining them</h3>
+<p>The methods change different things, so most of them combine: rsLoRA's scale works with DoRA or PiSSA, and LoRA+ is only the optimizer, so it works with any of them. One pair does not combine in <code>lora.py</code>: <strong>PiSSA + DoRA</strong>. PiSSA edits the frozen weight first, and DoRA then records the edited rows' lengths, so the model changes before training starts (measured: by {{x:combo_pd|.3f}}, where every other pair changes it by less than 10<sup>&minus;4</sup>).</p>
+</div>
+<div class="widget wide" id="w-pick">
+  <div class="wt">Pick for me</div>
+  <div class="ws">Five questions about your situation. The answer is built from the table above, and the code follows your choices.</div>
+  <div class="lz-qs" id="pk-qs"></div>
+  <div class="lz-pick" id="pk-out"></div>
+</div>
+<div class="col"><div class="note trap"><h4>Read this honestly</h4><p>On the small models and short runs of this tutorial, no variant beat plain LoRA by more than the noise (chapter 17); the &ldquo;shines when&rdquo; column follows the reasons the methods were designed for and what their papers report on large models. Treat the variants as things to try once plain LoRA works, with the learning rate tuned again for each.</p></div></div>
+</section>
+
+<section class="chapter" id="ch-newtask" data-toc="A new task: from detection to segmentation">
+<div class="col">
+<div class="chapnum">Chapter 21</div>
+<h2>A new task: from detection to segmentation</h2>
+<p>So far every new task kept the same <em>kind</em> of output: classes stayed classes, text stayed text. A common real request is different: <em>&ldquo;I have a model that detects objects; now I want it to segment them.&rdquo;</em> A detector outputs boxes and labels; a segmentation model outputs a mask, a label for every pixel. No amount of LoRA can make a box head paint pixels. Two separate things are needed:</p>
+<ol class="walk">
+<li><strong>A new head.</strong> A new output part that turns the backbone's features into a mask: a mask branch (YOLO &rarr; YOLO-seg), a mask decoder (DETR &rarr; Mask2Former, Mask DINO), or the small convolution below. It is brand new, so it is <strong>always trained fully</strong>. LoRA only adapts weights that already exist.</li>
+<li><strong>A way to adapt the backbone.</strong> The part that &ldquo;sees&rdquo; the image already knows a lot. You can freeze it, adapt it with <strong>LoRA</strong>, or fine-tune all of it. This is where reparameterized fine-tuning comes in.</li>
+</ol>
+<div class="math">trained backbone  +  NEW head (trained fully)  +  LoRA on the backbone  (or: frozen, or full fine-tune)</div>
+<h3>Measured: a classifier learns to find people</h3>
+<p>The models of the earlier books are classifiers, not detectors, but the recipe does not care what the old head did. The backbone here is the hybrid from book 3, trained only to name ImageNet's 1,000 classes at 64&times;64. The new task: paint every pixel that belongs to a person, learned from <strong>8 labelled group photos</strong> (from the transformer tutorial's Vision track) and tested on <strong>2 photos it never saw</strong>. Each setting trains for {{x:seg_steps}} steps on random 192&times;192 crops; the score is the person IoU (overlap between the predicted and the true person pixels) on the two test photos.</p>
+</div>
+@@TABLE:seg@@
+<figure class="nbimg"><img src="@@FIG:seg@@" alt="The two test photos, their true person masks, and the masks predicted by the four settings"></figure>
+<div class="col">
+<ul>
+<li><strong>The trained backbone matters most.</strong> From scratch, the same architecture reaches only {{x:seg_scratch|.1%}} on the test photos while fitting its training photos at {{x:seg_scratch_train|.1%}}: it memorizes eight photos instead of learning what people look like. Even a frozen backbone with only a new head gets {{x:seg_frozen|.1%}}.</li>
+<li><strong>LoRA adds the rest.</strong> Adapting attention and MLP with rank 16 brings the masks to {{x:seg_lora|.1%}}, {{x:seg_lora_gain|+.1f}} points over the frozen backbone, and level with the full fine-tune ({{x:seg_full|.1%}}) while training {{x:seg_ratio|.0f}}&times; fewer backbone numbers.</li>
+<li><strong>One backbone, two skills.</strong> The old skill was naming ImageNet classes, {{x:seg_base_imnet|.2%}} on 10,000 validation images. After the full fine-tune it is {{x:seg_full_imnet|.2%}}: the classifier is damaged. With the LoRA adapter on it is {{x:seg_lora_imnet|.2%}}; switched off, <strong>{{x:seg_lora_off|.2%}}</strong>, exactly as before. So one set of backbone weights serves both tasks: adapter off + the old head to classify, adapter on + the new head to segment. The segmentation skill (adapter + new head) is a {{x:seg_mb|.1f}} MB file, against {{x:seg_model_mb|.1f}} MB for a full fine-tuned copy of the model.</li>
+</ul>
+<div class="note trap"><h4>Read this honestly</h4><p>Two test photos are a small test: differences of a point between LoRA and the full fine-tune are noise. The trends repeat what chapters 14&ndash;16 measured on classification: a trained backbone beats starting from scratch by a wide margin, adapting more layers helps, and only LoRA keeps the old skill intact.</p></div>
+<h3>Does the adapter have knowledge of its own?</h3>
+<p>No. It only works <em>through</em> the frozen model. Every adapted layer computes <code>W&#8320;&middot;x + s&middot;B&middot;(A&middot;x)</code>: the frozen W&#8320; does almost all the work, and the adapter adds a small correction on top. The backbone holds what it learned from 1.28 million images (edges, textures, shapes, what a person looks like); the adapter holds {{x:seg_lora_m|.2f}}M numbers that say &ldquo;shift these features a little, in a few directions, for this task&rdquo;. The table shows it: the same small adapter and head on top of the frozen model reach {{x:seg_lora|.1%}}; the whole model trained from scratch, with no old knowledge, reaches {{x:seg_scratch|.1%}}. Take the frozen model away and the adapter is a set of corrections to nothing: sticky notes without the book.</p>
+<h3>Both tasks at once, in one pass</h3>
+<p>With the adapter trained for segmentation alone, you switch: off for the old skill, on for the new one. To get both answers from one forward pass, the adapter must be trained for both. Here the old skill is ImageNet classification, kept through the original, frozen 1,000-class head. Every training step adds a second loss, <strong>distillation</strong>: 64 ImageNet images go through the model twice, once with the adapter off (the frozen original, the <em>teacher</em>) and once with it on (the <em>student</em>), and the student is pushed to give the teacher's class scores. No new labels are needed: the old model labels its own skill.</p>
+<div class="math">loss = segmentation loss  +  &lambda; &middot; distillation loss (adapter on  vs  the frozen model with the adapter off)</div>
+</div>
+@@TABLE:both@@
+<div class="col">
+<p>One adapter trained for both tasks keeps the old skill at {{x:both_imnet|.2%}} with the adapter <em>on</em> ({{x:both_imnet_drop|.1f}} points below the original) and still segments at {{x:both_iou|.1%}}, {{x:both_vs_frozen|+.1f}} points better than a frozen backbone with two heads. It gives up {{x:both_vs_seg|.1f}} points of mask quality against the adapter trained for segmentation only, which in exchange lost {{x:seg_only_drop|.1f}} points of the old skill. A stronger distillation weight (&lambda; = 4) did not keep more of the old skill here ({{x:both4_imnet|.2%}}) and lost more mask quality ({{x:both4_iou|.1%}}): at this size the differences between the two weights are within noise, so the plain &lambda; = 1 is enough. This is how real multi-task models work: Mask R-CNN, YOLO-seg and Mask2Former all predict boxes and masks from one shared backbone in one pass; with box labels you would use the real detection loss instead of distillation.</p>
+</div>
+<div class="col">
+<h3>Real detection and segmentation, together</h3>
+<p>The setup above kept an <em>old</em> skill. A real detector-to-segmenter needs two <em>localizing</em> skills at once: a box around every person, and their pixels. So here both are learned, with a real detection loss. The boxes come from the same people outlines, one box per person: {{x:ds_train_people}} people in the 8 training photos, {{x:ds_test_people}} in the 2 test photos. The detection head is CenterNet-style (Zhou et al., 2019): for every cell of the token grid it predicts the chance that a person's centre is there, the box size, and the centre's offset inside the cell. Both heads read the same backbone pass.</p>
+<div class="math">frozen backbone + ONE LoRA adapter  &rarr;  shared features  &rarr;  detection head (boxes)  +  mask head (pixels)        loss = detection loss + mask loss</div>
+</div>
+@@TABLE:detseg@@
+<figure class="nbimg"><img src="@@FIG:detseg@@" alt="The two test photos with true boxes and mask, and the boxes and masks predicted by three settings"></figure>
+<div class="col">
+<ul>
+<li><strong>A frozen classifier backbone cannot find individual people:</strong> box AP {{x:ds_frozen_ap|.1%}}, even though its features are good enough for masks ({{x:ds_frozen_iou|.1%}}). A classifier learned <em>what</em> is in an image, not <em>where each one</em> is; separating one person from the next has to be learned inside the backbone, and a frozen backbone cannot learn.</li>
+<li><strong>One LoRA adapter makes both work:</strong> box AP {{x:ds_lora_ap|.1%}} (it finds {{x:ds_lora_recall|.0%}} of the test people) and masks at {{x:ds_lora_iou|.1%}}, from one forward pass. In this run that is ahead of the full fine-tune ({{x:ds_full_ap|.1%}} AP), but the {{x:seeds_word}} seeds below show the two overlap. What does not overlap is the old skill: the full fine-tune damaged the classifier ({{x:ds_full_imnet|.2%}}). With the adapter off, the old skill is back at {{x:ds_lora_off|.2%}}.</li>
+<li><strong>Three skills in one small adapter is too many here.</strong> Adding the distillation loss to keep the old classifier as well keeps it ({{x:ds_three_imnet|.2%}}) but drops box AP to {{x:ds_three_ap|.1%}} in this run ({{x:seeds_three_ap|.1%}} on average over {{x:seeds_word}} seeds, against {{x:seeds_lora_ap|.1%}}). One small adapter trained on 8 photos cannot pull the features three ways at once. {{x:seeds_remedy_summary}}</li>
+</ul>
+<div class="note trap"><h4>Read this honestly</h4><p>{{x:ds_test_people}} test people is a tiny detection test, and 8 training photos are far less than any real detector sees: the first table is one run per setting; the table of {{x:seeds_word}} seeds below shows how much the numbers move between runs. In the close-up photo the predicted boxes are too small, because few training photos have people that large. What the experiment shows reliably is the ordering: frozen cannot localize, one LoRA adapter can do boxes and masks together, and adding a third goal to the same small adapter costs the hardest task most.</p></div>
+<h3>How much do these numbers move? {{x:seeds_Word}} seeds each</h3>
+<p>Each setting above is one run. Here every setting is trained {{x:seeds_n}} times with different seeds (a different random start for the heads and the adapter, different crops), together with the two remedies for the three-skill problem. Mean, standard deviation and range. A difference between two settings counts as real when it is at least two standard errors of the difference (about 95% confidence); with {{x:seeds_n}} seeds each, the standard error is the spread divided by &radic;{{x:seeds_n}}.</p>
+</div>
+@@TABLE:detseg_seeds@@
+<div class="col">
+<ul>
+<li>The ordering holds: a frozen backbone stays near zero ({{x:seeds_frozen_ap|.1%}} box AP), and one LoRA adapter for boxes and masks reaches {{x:seeds_lora_ap|.1%}} &plusmn; {{x:seeds_lora_sd|.1%}}. {{x:seeds_lora_vs_full}}.</li>
+<li>{{x:seeds_stability}}</li>
+<li>{{x:seeds_r64}}</li>
+<li>{{x:seeds_w25}}</li>
+<li><strong>One adapter per task, switched</strong>, needs no new run: it is the LoRA row with its off switch. Adapter on gives boxes and masks at full quality, adapter off gives the untouched classifier, at the cost of a second pass when you need all three for the same image.</li>
+</ul>
+<p><strong>For your own detector</strong> the picture is better than here: its backbone already localizes, and its detection head already works. Keep that head, add the mask head, put LoRA on the backbone and train with detection loss + mask loss. The detection loss is what keeps the boxes good while the adapter learns the masks.</p>
+<p>The two new pieces of <code>detect_segment.py</code>: the detection head, and the model that feeds both heads from one backbone pass.</p>
+</div>
+@@DSCODE:DetHead@@
+@@DSCODE:DetSeg@@
+@@DSCODE:det_loss@@
+<div class="col">
+<h3>The code</h3>
+<p>Three pieces of <code>segment.py</code> do the work. First the new head: the backbone hands over its grid of tokens; the head turns each token into a &ldquo;person&rdquo; score and stretches the grid back to the photo's size.</p>
+</div>
+@@SEGCODE:SegHead@@
+@@SEGCODE:Segmenter@@
+<div class="col"><p>Then the choice of what trains. LoRA goes on every attention and MLP matrix of the backbone, the head stays fully trainable, and BatchNorm is frozen so that switching the adapter off really gives back the old backbone (chapter 16). With <code>distill</code> &gt; 0, each step also runs the distillation loss: the teacher is the same backbone with its adapters switched off, so no second model is needed.</p></div>
+@@SEGCODE:train@@
+<div class="col">
+<h3>For a real detector</h3>
+<p>The same three steps apply to a YOLO, DETR or similar detector:</p>
+<ol class="walk">
+<li>Keep the detector's backbone (and neck); add a mask head that reads the same feature maps the detection head reads.</li>
+<li><code>inject</code> LoRA into the backbone's linear layers (attention and MLP in a Transformer backbone; for a CNN backbone, 1&times;1 convolutions are linear layers too and can get the same treatment). Train the mask head fully.</li>
+<li>Freeze BatchNorm, use a rank of 16 or more for a change this big, and give LoRA a higher learning rate than the head (here 3e-3 against 1e-3).</li>
+</ol>
+<p>Keep the old detection head: with the adapter off the detector is exactly the original, so one model can detect and segment.</p>
+</div>
+</section>
+
+<section class="chapter" id="ch-next" data-toc="Beyond LoRA">
+<div class="col">
+<div class="chapnum">Chapter 22</div>
+<h2>Beyond LoRA</h2>
+<p>The ideas built on top of LoRA, and where each would go in <code>lora.py</code>.</p>
+</div>
+<div class="tablewrap"><table>
+<thead><tr><th>Idea</th><th>What it changes</th><th>Source</th><th>Where it would go</th></tr></thead>
+<tbody>
+<tr><td>QLoRA</td><td>Keep the frozen base in 4 bits (NF4) and train LoRA on top: fine-tune a 65B model on one GPU</td><td>Dettmers et al., 2023</td><td>the books' <code>quantize_int8</code> on <code>base</code>, then <code>inject</code></td></tr>
+<tr><td>AdaLoRA</td><td>Give each layer its own rank, pruned during training by importance</td><td>Zhang et al., 2023</td><td>a per-layer <code>r</code> and a pruning step</td></tr>
+<tr><td>VeRA</td><td>One pair of random frozen A, B shared by all layers; train only two small scaling vectors per layer</td><td>Kopiczko et al., 2024</td><td><code>LoRALinear</code> with shared buffers</td></tr>
+<tr><td>LoRA-FA</td><td>Freeze A after initialization, train only B: less activation memory</td><td>Zhang et al., 2023</td><td><code>A.requires_grad_(False)</code></td></tr>
+<tr><td>Multi-adapter serving</td><td>Batch requests for different adapters through one base model</td><td>S-LoRA, Punica (2023)</td><td>a per-request choice of A, B in <code>forward</code></td></tr>
+<tr><td>Adapter merging</td><td>Combine several task adapters into one by adding or interpolating them</td><td>LoraHub, TIES-merging</td><td><code>load_adapter</code> for each, then a weighted sum of the B&middot;A</td></tr>
+<tr><td>LoRA for diffusion models</td><td>The same layer on the attention of an image generator: styles and characters as small files</td><td>widely used since 2023</td><td>unchanged</td></tr>
+</tbody></table></div>
+<div class="col"><p>Everything in this tutorial runs on the models of the earlier books: <a href="@@LLM_URL@@">Building a Modern Transformer</a>, <a href="@@VIT_URL@@">Building a Modern Vision Transformer</a> and <a href="@@HYB_URL@@">Building a Modern Hybrid Vision Model</a>. Each of those already has a short LoRA chapter; this one is the long version.</p>
+<pre class="out">python lora.py check          # the six checks, seconds on a CPU
+python variants.py            # the five copy-ready classes of chapter 3, checked against lora.py
+python make_single.py         # single/lora_&lt;method&gt;.py, one file per method (chapter 9), each with its checks
+python segment.py             # chapter 21: classifier -&gt; person segmentation, ~6 min
+python segment.py both        # chapter 21: one adapter for both tasks at once, ~5 min
+python detect_segment.py      # chapter 21: boxes + masks from one adapter, ~8 min
+python lab.py vit             # ~16 min on an M2 Max
+python lab.py llm             # ~11 min
+python lab.py hybrid          # ~30 min
+python build_lora.py          # this page</pre></div>
+</section>

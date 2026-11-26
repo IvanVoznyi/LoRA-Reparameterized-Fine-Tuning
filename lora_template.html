@@ -1,0 +1,363 @@
+<button type="button" class="toc-tog" id="toctog" aria-controls="tocnav" aria-expanded="true" title="Hide the chapter list"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="3.5" width="15" height="13" rx="2.5"/><path d="M7.5 3.5v13"/><path class="tt-arrow" d="M13.5 8 11.5 10l2 2"/></svg><span class="sr">Chapters</span></button>
+<div class="shell">
+<nav class="toc" id="tocnav" aria-label="Chapters">
+  <details open id="tocd">
+    <summary><div class="brand">LoRA: Reparameterized Fine-Tuning</div></summary>
+    <div class="links" id="toclinks"></div>
+  </details>
+</nav>
+
+<main>
+<header class="hero col" id="top">
+  <div class="eyebrow">A deep dive &middot; parameter-efficient fine-tuning &middot; PyTorch &middot; measured on the three models of the earlier books</div>
+  <h1>LoRA: Reparameterized Fine-Tuning</h1>
+  <p class="lede">LoRA is how most models are adapted today: a chat model taught a new style, an image model taught new classes, one base model serving hundreds of customers with a small file each. This tutorial builds LoRA from an empty file, with the variants that matter (rsLoRA, DoRA, PiSSA, LoRA+), and then tests every claim about it on three real models trained in the earlier books: an LLM, a Vision Transformer and a convolution + attention hybrid.</p>
+  <div class="meta">
+    <span>One file: <b>lora.py</b>, <b>@@TOTAL_LINES@@</b> lines</span>
+    <span><b>{{x:n_runs}}</b> fine-tuning runs on <b>3</b> trained models</span>
+    <span>Every number on this page was measured</span>
+  </div>
+</header>
+
+<div class="roadmap">
+  <a href="#ch-why"><div class="k">Part I</div><div class="t">The idea</div><div class="d">Why adapt a model with a low-rank change at all.</div></a>
+  <a href="#ch-layer"><div class="k">Part II</div><div class="t">Build it</div><div class="d">The layer, its variants, merging, saving, checks.</div></a>
+  <a href="#ch-tasks"><div class="k">Part III</div><div class="t">Measure it</div><div class="d">Rank, learning rate, layers, forgetting, variants.</div></a>
+  <a href="#ch-recipe"><div class="k">Part IV</div><div class="t">Use it</div><div class="d">A recipe from the measurements, and what comes next.</div></a>
+</div>
+
+<!-- ======================================================= PART I -->
+<div class="part-title col" id="part1"><div class="eyebrow">Part I</div><h2>The idea</h2></div>
+
+<section class="chapter" id="ch-why" data-toc="Why not just fine-tune?">
+<div class="col">
+<div class="chapnum">Chapter 1</div>
+<h2>Why not just fine-tune everything?</h2>
+<div class="lz-analogy">
+<h3>The idea in one picture: sticky notes on a textbook</h3>
+<p>Think of a trained model as a <strong>huge printed textbook</strong>. Writing it took months and millions of dollars: every number in every weight matrix is one carefully chosen word. Now a school wants the book adapted for its own course: different terms, a different focus.</p>
+<ul>
+<li><strong>Full fine-tuning</strong> reprints the whole book with the edits. You need a printing press as big as the original one (GPU memory), every school gets its own complete reprint (storage), and the old edition is gone: edits can blur what the book used to say (forgetting).</li>
+<li><strong>LoRA</strong> leaves the book exactly as it is and adds a thin pack of <strong>sticky notes</strong>. Each note is a rule: <em>&ldquo;wherever you see this kind of thing, add that correction.&rdquo;</em> A few rules can change the whole book, because a rule applies everywhere its pattern appears. The pack is tiny, every school has its own pack for the same shared book, swapping packs takes a second, and peeling the notes off gives back the original book, exactly.</li>
+</ul>
+</div>
+</div>
+<div class="tablewrap"><table>
+<thead><tr><th>In the analogy</th><th>In LoRA</th><th>In the code</th></tr></thead>
+<tbody>
+<tr><td>The printed book, never edited</td><td>The trained weight W&#8320;, frozen</td><td><code>base.weight</code>, <code>requires_grad=False</code></td></tr>
+<tr><td>The number of rules in the pack</td><td>The rank r</td><td><code>r</code></td></tr>
+<tr><td>&ldquo;Wherever you see this&hellip;&rdquo;: what each rule looks for</td><td>The rows of A: r pattern detectors that read the input</td><td><code>A</code>, r &times; in</td></tr>
+<tr><td>&ldquo;&hellip;add that correction&rdquo;: what each rule writes</td><td>The columns of B: how each detected pattern changes the output</td><td><code>B</code>, out &times; r, starting at zero</td></tr>
+<tr><td>How boldly the notes are written</td><td>The scale s = &alpha;/r</td><td><code>scale</code></td></tr>
+<tr><td>Peeling the notes off</td><td>Switching the adapter off: exactly the old model</td><td><code>set_enabled(model, False)</code></td></tr>
+<tr><td>Printing a new edition with the notes typed in</td><td>Merging: W&#8320; + s&middot;B&middot;A stored as one matrix</td><td><code>merge()</code></td></tr>
+</tbody></table></div>
+<figure class="lz-fig">
+<svg viewBox="0 0 760 250" width="760" style="max-width:100%" role="img" aria-label="A LoRA layer: the input goes through the frozen weight and, in parallel, through A down to r numbers and B back up; the two results are added">
+<defs><marker id="lzar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--ink-3)"/></marker></defs>
+<text x="30" y="128" font-size="15" style="fill:var(--ink);font-family:var(--f-mono)">x</text><text x="18" y="148" font-size="11" style="fill:var(--ink-3)">input</text>
+<path d="M50,124 L110,124 L110,64 L190,64" style="stroke:var(--ink-3);fill:none;stroke-width:2" marker-end="url(#lzar)"/>
+<path d="M110,124 L110,186 L190,186" style="stroke:var(--accent);fill:none;stroke-width:2" marker-end="url(#lzar)"/>
+<rect x="192" y="20" width="330" height="88" rx="10" style="fill:var(--code-bg);stroke:var(--ink-3);stroke-width:1.5"/>
+<text x="357" y="56" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--ink)">W&#8320;: the trained weight, frozen</text>
+<text x="357" y="80" text-anchor="middle" font-size="12" style="fill:var(--ink-3)">the book: e.g. 4096 &times; 4096 = 16.8 million numbers, never changed</text>
+<polygon points="192,160 300,175 300,197 192,212" style="fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5"/>
+<text x="240" y="190" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--accent)">A</text>
+<text x="240" y="232" text-anchor="middle" font-size="11" style="fill:var(--ink-3)">reads x, keeps r numbers</text>
+<rect x="302" y="175" width="20" height="22" rx="3" style="fill:var(--accent)"/><text x="312" y="168" text-anchor="middle" font-size="11" style="fill:var(--accent)">r</text>
+<polygon points="324,175 432,160 432,212 324,197" style="fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5"/>
+<text x="384" y="190" text-anchor="middle" font-size="15" font-weight="700" style="fill:var(--accent)">B</text>
+<text x="384" y="232" text-anchor="middle" font-size="11" style="fill:var(--ink-3)">writes r corrections</text>
+<text x="480" y="178" text-anchor="middle" font-size="13" style="fill:var(--accent)">&times; s</text>
+<path d="M432,186 L560,186 L560,140" style="stroke:var(--accent);fill:none;stroke-width:2" marker-end="url(#lzar)"/>
+<path d="M522,64 L560,64 L560,108" style="stroke:var(--ink-3);fill:none;stroke-width:2" marker-end="url(#lzar)"/>
+<circle cx="560" cy="124" r="15" style="fill:var(--sheet);stroke:var(--ink);stroke-width:1.5"/><text x="560" y="129" text-anchor="middle" font-size="18" style="fill:var(--ink)">+</text>
+<path d="M575,124 L650,124" style="stroke:var(--ink);fill:none;stroke-width:2" marker-end="url(#lzar)"/>
+<text x="662" y="128" font-size="15" style="fill:var(--ink);font-family:var(--f-mono)">y</text>
+<text x="600" y="160" font-size="11" style="fill:var(--ink-3)">y = W&#8320;x + s&middot;B(Ax)</text>
+<text x="600" y="176" font-size="11" style="fill:var(--accent)">the sticky notes: with r = 8,</text>
+<text x="600" y="192" font-size="11" style="fill:var(--accent)">65,536 numbers (0.4% of W&#8320;)</text>
+</svg>
+<figcaption>One LoRA layer. The input goes through the frozen weight as before, and, on a thin side path, through A down to just r numbers and back up through B. The two results are added. Only A and B learn.</figcaption>
+</figure>
+<div class="col">
+<div class="note why"><h4>Why this matters for AI</h4><ul>
+<li><strong>Big models on small hardware.</strong> With the frozen part stored in 4 bits, QLoRA (2023) fine-tuned a 65-billion-parameter model on a single 48 GB GPU. Full fine-tuning of the same model needs a cluster.</li>
+<li><strong>One model, thousands of skills.</strong> A company runs one base model and keeps a small adapter per customer or per feature; serving systems such as S-LoRA run thousands of adapters on one GPU. Apple has described using small adapters on its on-device model to specialize it for different features.</li>
+<li><strong>Sharing.</strong> Styles and characters for image generators are traded as LoRA files of a few megabytes, not as copies of a multi-gigabyte model.</li>
+<li><strong>Safety and speed of experiments.</strong> The original model is never touched, so a bad adapter is undone by switching it off, and trying ten ideas costs ten small files.</li>
+</ul></div>
+<p>The rest of this chapter says the same thing in engineering terms. Chapter 2 opens up the &ldquo;rules&rdquo; and lets you watch them being learned, number by number.</p>
+<p>You have a trained model and a new task. The direct way is <strong>full fine-tuning</strong>: keep training every weight on the new data. It works, and in this tutorial it is often the most accurate option. It also has three costs that grow with the model:</p>
+<ul>
+<li><strong>Memory while training.</strong> AdamW keeps two extra numbers per weight, and every weight needs a gradient: about four copies of the model in memory. For a 7-billion-parameter LLM that is over 100 GB in fp32.</li>
+<li><strong>Storage per task.</strong> Every fine-tuned version is a full copy of the model. A hundred customers with their own version means a hundred copies.</li>
+<li><strong>Forgetting.</strong> Every weight moves toward the new task, so what the model knew before can be damaged. Chapter 15 measures how much.</li>
+</ul>
+<div class="note why"><h4>What kind of method is LoRA? &ldquo;Reparameterized&rdquo; fine-tuning</h4>
+<p>Methods that adapt a model by training only a small number of numbers are called <strong>parameter-efficient fine-tuning (PEFT)</strong>. Surveys of PEFT sort them into families:</p>
+<ul>
+<li><strong>Additive</strong>: add new small modules or tokens and train only those: adapters, prompt tuning, prefix tuning.</li>
+<li><strong>Selective</strong>: train a chosen subset of the existing weights, such as only the biases (BitFit).</li>
+<li><strong>Reparameterized</strong>: rewrite a weight in terms of new, smaller parameters and train those. <strong>LoRA and every variant in this tutorial belong here</strong> (rsLoRA, DoRA, PiSSA, LoRA+, and AdaLoRA and VeRA from chapter 22).</li>
+</ul>
+<p>&ldquo;Reparameterized&rdquo; is meant literally: the layer still computes y = W x, but W is no longer a free matrix. It is written as <strong>W = W&#8320; + s&middot;B&middot;A</strong>, with W&#8320; fixed, and the training parameters are B and A instead of W. DoRA writes W as length &times; direction; PiSSA writes it as residual + principal part. Same layer, new parameters.</p>
+<p><strong>Not the same as structural re-parameterization.</strong> The <a href="@@HYB_URL@@">hybrid book</a> also uses the word, for RepVGG, MobileOne and FastViT, which train a layer as three parallel conv branches and fold them into one conv for fast inference. Both rewrite a layer's weights in another form, and both can be merged into a single matrix after training. But structural re-parameterization changes <em>how a model is built and run</em>; LoRA's changes <em>what is trained</em> when you adapt an existing model.</p></div>
+<p><strong>LoRA</strong> (Low-Rank Adaptation; Hu et al., 2021) keeps the trained weights frozen and learns a small <em>change</em> next to some of them. The change is built as the product of two thin matrices, so it has few numbers, trains with little memory, ships as a small file, and can be switched off to get the original model back exactly.</p>
+</div>
+</section>
+
+<section class="chapter" id="ch-lowrank" data-toc="The low-rank trick">
+<div class="col">
+<div class="chapnum">Chapter 2</div>
+<h2>The low-rank trick</h2>
+<p>A linear layer computes <code>y = W x</code> with a weight matrix W of shape out &times; in. Fine-tuning changes it to <code>W + &Delta;W</code>. LoRA restricts the change to a product:</p>
+<div class="math lz-math"><div class="lz-ml lz-big"><span class="lz-sym" data-sym="dw">&Delta;W</span> = <span class="lz-sym" data-sym="s">s</span> &middot; <span class="lz-sym" data-sym="B">B</span> &middot; <span class="lz-sym" data-sym="A">A</span></div><div class="lz-ml"><span><span class="lz-sym" data-sym="B">B: out &times; r</span></span><span><span class="lz-sym" data-sym="A">A: r &times; in</span></span><span><span class="lz-sym" data-sym="r">r &laquo; min(out, in)</span></span><span><span class="lz-sym" data-sym="s">s = &alpha; / r</span></span></div></div>
+<p class="lz-hint">Hover any symbol in the formula above, or read the table.</p>
+</div>
+<div class="tablewrap"><table class="lz-symt">
+<thead><tr><th>Symbol</th><th>What it is</th><th>Why it is there</th><th>Example: one 384&times;384 layer of the book-1 LLM</th></tr></thead>
+<tbody>
+<tr><td><b>W</b> (W&#8320;)</td><td>The trained weight matrix of one layer, out &times; in. The layer computes y = W x.</td><td>It holds what the model already knows. LoRA keeps it frozen, so it is never damaged and is shared by every task.</td><td>384 &times; 384 = 147,456 numbers</td></tr>
+<tr><td><b>&Delta;W</b></td><td>&ldquo;Delta W&rdquo;: the <em>change</em> added to W for the new task. The layer becomes (W + &Delta;W) x.</td><td>It is all a fine-tuning run really learns. LoRA does not store it as a full matrix; it builds it from B and A.</td><td>a full &Delta;W would be another 147,456 numbers</td></tr>
+<tr><td><b>out</b>, <b>in</b></td><td>The layer's output and input sizes: W has out rows and in columns.</td><td>They fix the shapes of B and A so that B&middot;A has the same shape as W and can be added to it.</td><td>out = 384, in = 384</td></tr>
+<tr><td><b>r</b></td><td>The <em>rank</em>: how many independent directions the change may use. The number of &ldquo;rules&rdquo; in the sticky-note analogy.</td><td>The one knob that sets the adapter's size and power. <b>r &laquo; min(out, in)</b> means r is much smaller than both sizes: that is where all the saving comes from.</td><td>r = 8, versus 384</td></tr>
+<tr><td><b>A</b> (r &times; in)</td><td>The &ldquo;down&rdquo; matrix: each of its r rows is a pattern detector over the inputs.</td><td>Squeezes the input x into just r numbers, A x: how strongly each pattern is present. Starts random.</td><td>8 &times; 384 = 3,072 numbers</td></tr>
+<tr><td><b>B</b> (out &times; r)</td><td>The &ldquo;up&rdquo; matrix: each of its r columns says how one pattern changes the outputs.</td><td>Spreads the r numbers back out to the full output size. Starts at zero, so a new adapter changes nothing.</td><td>384 &times; 8 = 3,072 numbers</td></tr>
+<tr><td><b>B &middot; A</b></td><td>The matrix product: (out &times; r) times (r &times; in) gives out &times; in, the shape of W.</td><td>Many numbers (out &times; in) made from few (r &times; (out + in)). Its rank can never be more than r.</td><td>147,456 entries from 6,144 numbers: 24&times; fewer</td></tr>
+<tr><td><b>&alpha;</b></td><td>&ldquo;Alpha&rdquo;: a fixed number you choose, often 16 or 2r.</td><td>Sets how strongly the adapter is applied overall.</td><td>&alpha; = 16</td></tr>
+<tr><td><b>s = &alpha; / r</b></td><td>The scale: B&middot;A is multiplied by it.</td><td>Keeps the size of the change roughly the same when you change r, so the learning rate need not be re-tuned. rsLoRA uses &alpha; / &radic;r instead (chapter 3).</td><td>s = 16 / 8 = 2</td></tr>
+</tbody></table></div>
+<div class="col">
+<p>A full &Delta;W for a 384 &times; 384 matrix has 147,456 numbers. With r = 8, B and A together have 8 &middot; (384 + 384) = 6,144: 24 times fewer. The price is that &Delta;W can have <em>rank</em> at most r. Rank is the number of independent directions a matrix can change things in. A rank-8 change can only push the layer's outputs along 8 directions, whatever the input.</p>
+<h3>What &ldquo;rank&rdquo; and &ldquo;independent directions&rdquo; mean</h3>
+<p>A matrix is a machine: a list of numbers goes in (the input), a list of numbers comes out (the output). Think of each possible output as a point. A list of 384 numbers is a point in a space with 384 axes, the way (x, y) is a point on a sheet of paper. The question rank answers is: <strong>when you feed the matrix every possible input, where can its outputs land?</strong></p>
+<ul>
+<li>Sometimes they can land anywhere: the matrix can push outputs in every direction.</li>
+<li>Sometimes, whatever you feed in, the outputs always land on one line, or on one flat sheet inside the big space. The matrix can only push them along a few directions.</li>
+</ul>
+<p>The number of those directions is the <strong>rank</strong>. A direction is <strong>independent</strong> when it cannot be made by mixing the others.</p>
+<div class="lz-analogy">
+<h3>Analogy 1: paints</h3>
+<p>You have three paints: red, blue and purple. How many colours can you mix? Purple is just red + blue, so it adds nothing new: everything you can make, you could already make from red and blue. You have three paints but only <strong>two independent</strong> ones. The rank of this palette is 2. Add yellow, which no mix of the others gives, and the rank becomes 3.</p>
+<h3>Analogy 2: one knob for a whole orchestra</h3>
+<p>Picture a mixing desk where a single knob is wired to every instrument at once, in fixed proportions: turn it and the violins get 2 units louder, the drums 1 unit, the flutes 3 units, always in that same 2 : 1 : 3 mix. You can make the sound stronger or weaker, or flip it negative, but you can never change the <em>mix</em>. That knob is a <strong>rank-1</strong> change: one direction (the 2 : 1 : 3 mix) and one amount (how far you turn it). A second knob with a different mix makes rank 2, and together the two knobs can reach many more sounds. LoRA with rank r gives a layer r such knobs.</p>
+</div>
+<h3>A worked example: rank 1 is exactly B &middot; A</h3>
+<p>Take B as one column and A as one row, the r = 1 case of LoRA. Then switch the variant: each button computes what that variant does to the same numbers.</p>
+<div class="ctrls"><div class="seg lz-kinds" id="we-kind" aria-label="Variant"></div></div>
+<div class="lz-eq" id="we-eq"></div>
+<p id="we-say" class="lz-wesay"></p>
+</div>
+<div class="widget wide" id="w-rank">
+  <div class="wt">What rank looks like</div>
+  <div class="ws">A 2&times;2 matrix acting on 36 input points arranged in a circle (left). Each output point (right) has the same colour as the input it came from. The two arrows are the matrix's two independent directions, each as long as how strongly the matrix acts along it (its singular value). Drag the second strength to zero and watch. Then pick a variant: the sliders now set the trained W&#8320;, and you watch that variant learn a change on top of it.</div>
+  <div class="ctrls"><div class="seg lz-kinds" id="rk-kind" aria-label="What to show"></div></div>
+  <div class="ctrls"><label class="slider">strength of direction 1 <b id="rk-s1v">1.20</b> <input type="range" id="rk-s1" min="0" max="1.5" step="0.01" value="1.2"></label>
+  <label class="slider">strength of direction 2 <b id="rk-s2v">0.60</b> <input type="range" id="rk-s2" min="0" max="1.5" step="0.01" value="0.6"></label>
+  <label class="slider">turn the output <b id="rk-thv">30&deg;</b> <input type="range" id="rk-th" min="0" max="180" step="1" value="30"></label></div>
+  <div class="ctrls"><div class="seg" id="rk-pre"></div></div>
+  <div class="ctrls" id="rk-vctrl" style="display:none"><div class="seg" id="rk-r"></div><span class="lz-btns"><button type="button" id="rk-play">Train</button></span>
+    <label class="slider" for="rk-t">step <b id="rk-tv">0</b> / 150</label><input type="range" id="rk-t" min="0" max="150" value="0" step="1" aria-label="training step" style="flex:1;min-width:160px;accent-color:var(--accent)">
+    <label class="slider" id="rk-offwrap" style="display:none"><input type="checkbox" id="rk-off"> adapter off</label></div>
+  <div class="wbox"><svg id="rk-svg" viewBox="0 0 700 300" width="700" style="max-width:100%"></svg></div>
+  <div class="readout" id="rk-read"></div>
+</div>
+<div class="col">
+<p><strong>In LoRA terms.</strong> A real layer's output has 384 numbers (in the book-1 LLM), so a change &Delta;W could in principle push outputs along 384 independent directions. A rank-8 LoRA picks just 8 of them, the 8 columns of B: these are the &ldquo;knobs&rdquo; or &ldquo;paints&rdquo;. For every input, A works out how far to turn each of the 8 knobs. The bet is that a new task needs only a few knobs. Chapter 11 measures how many directions a full fine-tune actually used.</p>
+<p>Why should that be enough? The LoRA paper's bet, building on work on the <em>intrinsic dimension</em> of fine-tuning (Aghajanyan et al., 2020), is that the change a new task needs is itself close to low-rank: a few directions do most of the work. Chapter 11 tests that bet directly, by fully fine-tuning each model and looking at the singular values of the change it made.</p>
+</div>
+<div class="widget wide" id="w-step">
+  <div class="wt">LoRA, step by step &middot; and every variant</div>
+  <div class="ws">A trained 8&times;8 weight W&#8320; has to change by &Delta;W* for a new task. LoRA may only use B&middot;A. Everything here is computed live in your browser: real gradients, the Adam optimizer, real singular values. Blue cells are positive, amber negative. Each grid is coloured on its own scale; its caption gives its largest value. <b>Hover any cell, caption, the bars or the curve</b> for an explanation, and read the box below after every step. Use the first row of buttons to switch between LoRA and its four variants: everything below follows.</div>
+  <div class="ctrls"><div class="seg lz-kinds" id="st-kind" aria-label="Variant"></div></div>
+  <div class="ctrls"><div class="seg" id="st-r"></div><div class="seg" id="st-need"></div><div class="seg" id="st-noise"></div><span class="lz-btns"><button type="button" id="st-play">Train</button><button type="button" id="st-back">&#9664; Step back</button><button type="button" id="st-step">One step &#9654;</button><button type="button" id="st-reset">Reset</button></span></div>
+  <div class="ctrls lz-time"><label class="slider" for="st-t">step <b id="st-tv">0</b> / 600</label><input type="range" id="st-t" min="0" max="600" value="0" step="1" aria-label="training step"><span class="lz-dim">drag to replay training: every step is saved, so you can go back and forward</span></div>
+  <div class="lz-say" id="st-say" aria-live="polite"></div>
+  <div class="lz-row" id="st-mats"></div>
+  <div class="lz-row"><div id="st-sv"></div><div class="readout" id="st-read"></div></div>
+  <div class="lz-extra2" id="st-extra"></div>
+  <div class="wbox"><svg id="st-curve" viewBox="0 0 700 175" width="700" style="max-width:100%"></svg></div>
+  <div class="ctrls" style="margin-top:10px"><div class="seg" id="st-mode"></div></div>
+  <div class="lz-row" id="st-layer"></div>
+</div>
+<div class="col"><div class="note try"><h4>Try this <span class="lz-dim">&middot; hover an item to see where to look, or press its button to set it up</span></h4><ol>
+<li class="lz-try" data-w="step" data-cfg='{"r": 2, "need": 2, "noise": 0, "mode": "on", "steps": 0}' data-hl="#st-step">Press <b>One step</b> a few times. B starts as all zeros, so &Delta;W starts at zero; after one step B is no longer zero and the change appears.</li>
+<li class="lz-try" data-w="step" data-cfg='{"r": 1, "need": 1, "noise": 0, "mode": "on", "train": true}' data-hl="#st-r,#st-need,#st-play">Set <b>r = 1</b> and <b>rank 1</b>, then Train: one column of B times one row of A can make the whole change, and the error goes to zero.</li>
+<li class="lz-try" data-w="step" data-cfg='{"r": 1, "need": 4, "noise": 0, "mode": "on", "train": true}' data-hl="#st-need,#st-sv,#st-curve">Keep r = 1 and choose <b>rank 4</b>: the error stops at the dashed line. That line is the best any rank-1 matrix can do (chapter 7); no amount of training goes below it. The singular-value bars show why: r = 1 can only fill one bar.</li>
+<li class="lz-try" data-w="step" data-cfg='{"r": 2, "need": 4, "noise": 1, "mode": "on", "train": true}' data-hl="#st-noise,#st-sv">Add <b>full-rank noise</b>, like the changes full fine-tuning really makes (chapter 11). Now every r below 8 leaves some error, but the first few directions carry most of it.</li>
+<li class="lz-try" data-w="step" data-cfg='{"r": 2, "need": 2, "noise": 0, "mode": "off", "train": true}' data-hl="#st-mode,#st-layer">Switch between <b>adapter on</b>, <b>off</b> and <b>merged</b>. Off is exactly W&#8320;; merged stores W&#8320; + s&middot;B&middot;A as one matrix.</li>
+</ol></div></div>
+<div class="widget wide" id="w-params">
+  <div class="wt">What a rank costs</div>
+  <div class="ws">Trainable numbers for one weight matrix, full &Delta;W against LoRA, for the matrix sizes in the three models. Drag the rank.</div>
+  <div class="ctrls"><div class="seg" id="pm-shape"></div><label class="slider">r = <b id="pm-rv">8</b> <input type="range" id="pm-r" min="0" max="7" value="3" step="1"></label></div>
+  <div id="pm-bars"></div>
+  <div class="readout" id="pm-read"></div>
+</div>
+<div class="col">
+<div class="note why"><h4>Why B starts at zero</h4><p>A is filled with small random numbers and B with zeros, so B&middot;A = 0 and the model starts <em>exactly</em> where the trained model was. Training then grows the change from nothing. If both started random, the first forward pass would already add noise to every adapted layer. (Starting A at zero and B random would also give zero, but then the gradient of B, which depends on A, would be zero and nothing would train at first.)</p></div>
+<div class="note try"><h4>What s = &alpha; / r does</h4><p>The scale keeps the size of the change from depending too much on r, so you can change r without re-tuning the learning rate. With the common &alpha; = 16, r = 8 gives s = 2 and r = 64 gives s = 0.25. Chapter 17 measures a known problem with this choice at large r, and the fix (rsLoRA, s = &alpha; / &radic;r).</p></div>
+</div>
+</section>
+
+<!-- ======================================================= PART II -->
+<div class="part-title col" id="part2"><div class="eyebrow">Part II</div><h2>Build it</h2></div>
+
+<section class="chapter" id="ch-layer" data-toc="The LoRA layer">
+<div class="col">
+<div class="chapnum">Chapter 3</div>
+<h2>The LoRA layer</h2>
+<p>The whole method is one module that wraps an existing <code>nn.Linear</code>. The docstring at the top of the file lists everything else in the order this tutorial builds it.</p>
+</div>
+@@UNIT:setup:pre@@
+<div class="widget wide" id="w-code">
+  <div class="wt">One class, five methods: pick one to see its lines</div>
+  <div class="ws">All five methods live in the one <code>LoRALinear</code> class below (LoRA+ in the optimizer, chapter 6). Pick a method to see only the lines that make it what it is, with their real line numbers. Highlighted lines are the ones that differ; dimmed lines are context; &#8942; marks lines skipped.</div>
+  <div class="ctrls"><div class="seg lz-kinds" id="cd-kind" aria-label="Method"></div></div>
+  <div class="lz-diff" id="cd-diff"><span class="lz-dot"></span><span></span></div>
+  @@CODEFOCUS@@
+</div>
+<div class="col"><p id="cf-intro"></p></div>
+<div id="cls-wrap">@@UNIT:LoRALinear@@</div>
+@@COPYREADY@@
+<div class="col">
+<ol class="walk">
+<li><code>for p in base.parameters(): p.requires_grad_(False)</code>: the trained weight and bias are frozen. No gradient is computed for them and the optimizer never sees them.</li>
+<li><code>A</code> gets the same random start as an <code>nn.Linear</code> (Kaiming uniform); <code>B</code> starts at zero. A new adapter is an exact no-op.</li>
+<li><code>forward</code> never builds &Delta;W. It computes <code>x A<sup>T</sup> B<sup>T</sup></code>: first down to r numbers, then back up. For a batch of tokens that is two thin matrix products, much cheaper than forming the out &times; in matrix.</li>
+<li><code>enabled</code> and <code>merged</code>: switched off or merged, the layer is just the base layer again (chapters 4 and 18).</li>
+<li><code>delta()</code> builds the full &Delta;W, only for analysis (chapter 11) and merging.</li>
+</ol>
+<h3>Three variants in the same class</h3>
+<ul>
+<li><strong>rsLoRA</strong> (Kalajdzievski, 2023): <code>scale = alpha / sqrt(r)</code> instead of <code>alpha / r</code>. With the plain scale, a large r makes each direction's contribution tiny and learning slows down; the square root keeps it learning.</li>
+<li><strong>DoRA</strong> (Liu et al., 2024): split each output row of the weight into a length and a direction. The direction comes from <code>W + sBA</code> and is normalized; the length is a separate trainable number per row, <code>m</code>, starting at the row's original length. Full fine-tuning tends to change lengths and directions differently; plain LoRA ties them together.</li>
+<li><strong>PiSSA</strong> (Meng et al., 2024): instead of starting the change at zero, start A and B from the r strongest singular directions of W itself, and freeze only the rest of W. The model output is unchanged at the start, but training moves the most important directions first.</li>
+</ul>
+<div class="widget wide" id="w-scale">
+  <div class="wt">The scale s: LoRA against rsLoRA</div>
+  <div class="ws">How strongly B&middot;A is applied, for every rank, on a log scale. Drag &alpha;.</div>
+  <div class="ctrls"><label class="slider">&alpha; = <b id="sc-av">16</b> <input type="range" id="sc-a" min="1" max="64" value="16" step="1"></label></div>
+  <div class="wbox"><svg id="sc-svg" viewBox="0 0 700 245" width="700" style="max-width:100%"></svg></div>
+  <div class="readout" id="sc-read"></div>
+</div>
+<div class="note trap"><h4>Trap: PiSSA changes the frozen weight</h4><p><code>_init_pissa</code> subtracts the principal part from <code>base.weight</code>. Switching a PiSSA adapter off therefore does <em>not</em> give back the original model; it gives the model minus its strongest directions. If you need the off switch (chapter 15), use plain LoRA or DoRA.</p></div>
+</div>
+<div class="widget wide" id="w-race">
+  <div class="wt">Five variants, one problem</div>
+  <div class="ws">The same W&#8320;, the same needed change and the same random start for all five; only the variant differs. Each card shows the change it has learned so far and the part that makes it different: the scale, the row lengths DoRA learns, the singular directions PiSSA starts from, LoRA+'s two learning rates. Below, the error each one has left, step by step. Hover a card's name for how that variant works.</div>
+  <div class="ctrls"><div class="seg" id="rc-r"></div><div class="seg" id="rc-alpha"></div><div class="seg" id="rc-lr"></div><div class="seg" id="rc-need"></div><div class="seg" id="rc-noise"></div><span class="lz-btns"><button type="button" id="rc-play">Train all five</button><button type="button" id="rc-reset">Reset</button></span></div>
+  <div class="lz-cards" id="rc-cards"></div>
+  <div class="wbox"><svg id="rc-curve" viewBox="0 0 700 215" width="700" style="max-width:100%"></svg></div>
+</div>
+<div class="col"><div class="note try"><h4>Try this <span class="lz-dim">&middot; hover an item to see where to look, or press its button to set it up</span></h4><ol>
+<li class="lz-try" data-w="race" data-cfg='{"r": 4, "alpha": 8, "lr": 0.01, "need": 4, "noise": 1, "train": true}' data-hl="#rc-curve,#rc-play">Train with the defaults. In the first steps LoRA+, rsLoRA and PiSSA drop fastest: they take bigger steps. Plain LoRA and rsLoRA both end on the dashed line, the best any rank-4 change can do.</li>
+<li class="lz-try" data-w="race" data-cfg='{"r": 4, "alpha": 8, "lr": 0.01, "need": 4, "noise": 1, "train": true}' data-hl=".lz-card.k-dora"><b>DoRA ends below the dashed line.</b> Its row lengths m are extra numbers outside B&middot;A, so its total change is not limited to rank 4. Watch its bars: the orange marks are the rows' original lengths, the bars the lengths it learns. Plain LoRA cannot change a row's length without also turning it; DoRA can do the two separately.</li>
+<li class="lz-try" data-w="race" data-cfg='{"r": 4, "alpha": 8, "lr": 0.01, "need": 4, "noise": 1, "train": true}' data-hl=".lz-card.k-pissa"><b>PiSSA stalls far above the line.</b> Its r directions start as W&#8320;'s strongest part, which was moved out of the frozen weight, so they must keep holding that part <em>and</em> learn the change. Here the needed change lies in other directions, and r = 4 is not enough for both. PiSSA pays off when the change a task needs lies along the weight's strongest directions. Its card's last line also shows that switching it off does not give back W&#8320;.</li>
+<li class="lz-try" data-w="race" data-cfg='{"r": 4, "alpha": 8, "lr": 0.1, "need": 4, "noise": 1, "train": true}' data-hl="#rc-lr,.lz-card.k-loraplus">Raise the learning rate to <b>0.1</b>. LoRA+, whose B learns 16&times; faster, overshoots first: its error jumps above 100% before it recovers. On the real hybrid in chapter 17 the same kind of overshoot did not recover.</li>
+<li class="lz-try" data-w="race" data-cfg='{"r": 8, "alpha": 8, "lr": 0.01, "need": 4, "noise": 1, "train": true}' data-hl="#rc-r,#rc-curve">Set <b>r = 8</b>. On an 8&times;8 matrix that is full rank, so every variant can reach zero error: low rank is only a limit when r is smaller than the matrix.</li>
+</ol></div>
+</section>
+
+<section class="chapter" id="ch-inject" data-toc="Putting adapters into a model">
+<div class="col">
+<div class="chapnum">Chapter 4</div>
+<h2>Putting adapters into a model</h2>
+<p>Which layers get an adapter is a choice (chapter 14 measures it). <code>inject</code> takes regular expressions over the layers' full names, so the same function serves all three models: <code>blocks\.\d+\.attn\.(wq|wv)</code> in the LLM, <code>blocks\.\d+\.attn\.(qkv|proj)</code> in the ViT, <code>blocks\.\d+\.attn\.(q|kv|proj)</code> in the hybrid.</p>
+</div>
+@@UNIT:inject@@
+@@UNIT:adapters@@
+@@UNIT:set_enabled@@
+@@UNIT:merge_all@@
+@@UNIT:unmerge_all@@
+@@UNIT:count@@
+<div class="col">
+<ol class="walk">
+<li>The whole model is frozen first; afterwards only the new A and B are trainable. A new classification head, added after <code>inject</code>, stays trainable too.</li>
+<li><code>list(model.named_modules())</code> takes a snapshot before any replacement, so the loop never visits a LoRA layer it just created.</li>
+<li><code>assert hits</code>: a pattern that matches nothing is a silent bug (the run would train only the head). The assert turns it into an error.</li>
+</ol>
+</div>
+</section>
+
+<section class="chapter" id="ch-save" data-toc="Saving only the adapter">
+<div class="col">
+<div class="chapnum">Chapter 5</div>
+<h2>Saving only the adapter</h2>
+<p>The base model is shared; a task is just its adapter. Saving the trainable parameters gives a file of kilobytes to a few megabytes, against the full model's size. Loading it into a fresh copy of the base model with the same <code>inject</code> call reproduces the fine-tuned model exactly.</p>
+</div>
+@@UNIT:adapter_state@@
+@@UNIT:load_adapter@@
+@@UNIT:state_bytes@@
+<div class="col"><p>Measured sizes for every run are in chapter 18.</p></div>
+</section>
+
+<section class="chapter" id="ch-loraplus" data-toc="LoRA+: two learning rates">
+<div class="col">
+<div class="chapnum">Chapter 6</div>
+<h2>LoRA+: two learning rates</h2>
+<p>A and B are not symmetric: A starts random and B at zero, and B is the matrix that has to move from nothing. Hayou et al. (2024) showed that with one learning rate for both, the update is inefficient for wide layers, and proposed training B with a learning rate 16 times higher. That is one line in the optimizer's parameter groups.</p>
+</div>
+@@UNIT:param_groups@@
+</section>
+
+<section class="chapter" id="ch-rankcode" data-toc="Measuring rank">
+<div class="col">
+<div class="chapnum">Chapter 7</div>
+<h2>Measuring how low-rank a change is</h2>
+<p>The <strong>singular values</strong> of a matrix measure how strongly it acts along each of its independent directions, largest first. If a change &Delta;W is truly low-rank, a few singular values are large and the rest are near zero. Two numbers summarize this:</p>
+<ul>
+<li><strong>energy rank</strong>: how many directions hold 90% of the change's energy (the sum of squared singular values);</li>
+<li><strong>best rank-r share</strong>: how much of the change the best possible rank-r matrix could hold. By the Eckart&ndash;Young theorem that is the share of the top r squared singular values: an upper bound on what a LoRA of rank r could reproduce of this particular change.</li>
+</ul>
+</div>
+@@UNIT:spectrum@@
+@@UNIT:energy_rank@@
+@@UNIT:best_rank_r_share@@
+</section>
+
+<section class="chapter" id="ch-checks" data-toc="Sanity checks">
+<div class="col">
+<div class="chapnum">Chapter 8</div>
+<h2>Sanity checks</h2>
+<p>Six checks on a tiny three-layer network, a few seconds on a CPU. Each one tests a promise LoRA makes; if any fails, a real fine-tuning run would quietly do something else.</p>
+</div>
+@@UNIT:_tiny@@
+@@UNIT:check_starts_as_noop@@
+@@UNIT:_trained@@
+@@UNIT:check_only_adapters_train@@
+@@UNIT:check_merge_exact@@
+@@UNIT:check_disable_restores_base@@
+@@UNIT:check_save_load@@
+@@UNIT:check_rank_bound@@
+@@UNIT:run_all_checks@@
+<pre class="out">@@CHECKS@@</pre>
+<div class="col"><div class="note trap"><h4>A check that had to be loosened, and why</h4><p>The first version demanded that the merged model match the adapter model to 10<sup>&minus;5</sup>. It failed by 1.5&middot;10<sup>&minus;5</sup>. Nothing was wrong: the adapter computes <code>Wx + s&middot;B(Ax)</code> and the merged layer <code>(W + sBA)x</code>, the same sum added in a different order, and float32 rounding differs at that level. The tolerance is now 10<sup>&minus;4</sup>, and the comment says why. The &ldquo;adapters off&rdquo; check, by contrast, is exact (0), because off really runs the very same base layer.</p></div></div>
+</section>
+
+<section class="chapter" id="ch-full" data-toc="The whole file">
+<div class="col">
+<div class="chapnum">Chapter 9</div>
+<h2>The whole file</h2>
+<p>That is all of LoRA and its main variants: @@TOTAL_LINES@@ lines with the checks. The rest of this tutorial uses it unchanged on three models.</p>
+<p>If you need only one method, pick it: the file below becomes <code>lora.py</code> with every other method taken out. Same structure, same helpers, its own checks, and the class named after the method. The choice follows the one in chapter 3, and the other way round. Each of these files is generated from <code>lora.py</code> by <code>make_single.py</code>, which runs its six checks every time the page is built.</p>
+</div>
+<div class="ctrls"><div class="seg lz-kinds" id="wf-kind" aria-label="Which file"></div></div>
+<details class="full" id="wf-details"><summary id="wf-sum">The complete lora.py (@@TOTAL_LINES@@ lines)</summary>
+<figure class="code" id="wf-fig"><figcaption><span class="file">lora.py</span><span class="unit">complete file</span><span class="prog"><i style="--w:100%"></i><b>100%</b></span><button class="copy" type="button">Copy</button></figcaption>
+<pre><code class="language-python">@@FULL_SOURCE@@</code></pre></figure>
+</details>
+@@SINGLEFILES@@
+</section>
+
+<!-- ======================================================= PART III -->
+<div class="part-title col" id="part3"><div class="eyebrow">Part III</div><h2>Measure it</h2></div>
+@@PART3@@
+
+<!-- ======================================================= PART IV -->
+<div class="part-title col" id="part4"><div class="eyebrow">Part IV</div><h2>Use it</h2></div>
+@@PART4@@
+</main>
+</div>

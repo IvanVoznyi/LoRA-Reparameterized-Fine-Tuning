@@ -1,0 +1,198 @@
+<section class="chapter" id="ch-tasks" data-toc="Three models, three new tasks">
+<div class="col">
+<div class="chapnum">Chapter 10</div>
+<h2>Three models, three new tasks</h2>
+<p>Every experiment below starts from a model trained in one of the earlier books and teaches it something it was not trained on. The same <code>lora.py</code> is used on all three; only the layer names differ. Every run starts from the same weights with the same seed, so differences between runs come from the setting that changed.</p>
+</div>
+@@TABLE:tasks@@
+<div class="col">
+<p>For the two image models, LoRA runs also get a new classification head (the old one predicts the wrong classes); the head is trainable and counted in every &ldquo;trainable&rdquo; number. The LLM keeps its output layer, so its LoRA runs train only A and B. The <em>old task</em> row is used in chapter 15: after learning the new task, how much of the old one is left?</p>
+</div>
+</section>
+
+<section class="chapter" id="ch-spectrum" data-toc="Is the change really low-rank?">
+<div class="col">
+<div class="chapnum">Chapter 11</div>
+<h2>Is the change really low-rank?</h2>
+<p>LoRA's founding assumption can be tested directly. Fully fine-tune each model, subtract the old weights from the new ones, and measure the singular values of the change in every matrix LoRA could adapt (chapter 7).</p>
+</div>
+@@TABLE:fullrank@@
+<div class="widget wide" id="w-spec">
+  <div class="wt">The shape of a fine-tuning change</div>
+  <div class="ws">Singular values of the change full fine-tuning made to one attention matrix in each model, divided by the largest, first 64 directions. A truly low-rank change would drop to zero after a few. The last line is the change a rank-64 LoRA learned in the same hybrid matrix.</div>
+  <div class="ctrls"><div class="seg" id="sp-runs"></div></div>
+  <div class="wbox"><svg id="sp-svg" viewBox="0 0 760 320" width="760" style="max-width:100%"></svg></div>
+</div>
+<div class="col">
+<p>The answer is <strong>no, not in the strict sense.</strong> The changes full fine-tuning makes need a median of {{x:llm_rank90|.0f}} (LLM), {{x:vit_rank90|.0f}} (ViT) and {{x:hybrid_rank90|.0f}} (hybrid) directions to hold 90% of their energy. That is clearly lower than a random matrix of the same shape ({{x:llm_rand|.0f}}, {{x:vit_rand|.0f}}, {{x:hybrid_rand|.0f}}), so the changes <em>are</em> concentrated in fewer directions than chance, but nowhere near 8. The best possible rank-8 matrix could hold only a median {{x:llm_s8|.0%}}, {{x:vit_s8|.0%}} and {{x:hybrid_s8|.0%}} of them.</p>
+<p>And yet, as the next chapters show, a rank-8 LoRA reaches the full fine-tune's accuracy on the ViT, and gets within {{x:hyb_gap|.1f}} points of it on the hybrid and {{x:llm_gap|.2f}} in loss on the LLM. The two facts fit together: full fine-tuning makes a large change, but most of it is not needed for the task. A small learning rate applied to millions of weights moves each one a little in many directions; only a few of those directions matter. Biderman et al. (2024, <em>LoRA Learns Less and Forgets Less</em>) found the same on large LLMs: full fine-tuning's changes have 10 to 100 times higher rank than typical LoRA settings.</p>
+<p>The last line of the chart is the change a rank-64 LoRA learned. It is allowed 64 directions but puts 90% of its change into a median of {{x:lora64_rank90|.0f}} (at most {{x:lora64_rank90_hi}}). Given the freedom, LoRA still chooses a low-rank change.</p>
+</div>
+</section>
+
+<section class="chapter" id="ch-rank" data-toc="Rank: how much is enough?">
+<div class="col">
+<div class="chapnum">Chapter 12</div>
+<h2>Rank: how much is enough?</h2>
+<p>Each model, the same layers, ranks 1 to 64 with &alpha; = 16 (so the scale is 16/r). The adapted layers are the attention projections, the LoRA paper's original choice.</p>
+</div>
+@@TABLE:rank_llm@@
+@@TABLE:rank_vit@@
+@@TABLE:rank_hyb@@
+<div class="col">
+<ul>
+<li><strong>The ViT barely cares.</strong> Every rank from 1 to 64 lands within {{x:vit_rank_spread|.1f}} points; rank 1, with one direction per matrix, gets {{x:vit_r1|.1%}} against {{x:vit_r64|.1%}} at rank 64. Telling 20 superclasses apart needs very little change to a model that already tells 100 classes apart.</li>
+<li><strong>The hybrid cares a little.</strong> 100 classes it never saw are a bigger step: {{x:hyb_r1|.1%}} at rank 1, {{x:hyb_r8|.1%}} at rank 8, {{x:hyb_r64|.1%}} at rank 64.</li>
+<li><strong>The LLM cares more.</strong> Writing Shakespeare is a bigger change from children's stories: the loss improves from {{x:llm_r1|.3f}} at rank 1 to {{x:llm_r8|.3f}} at rank 8 and {{x:llm_r64|.3f}} at rank 64, with clearly diminishing returns.</li>
+<li><strong>Rank is the weakest knob.</strong> Going from rank 8 to rank 64 multiplies the adapter by 8 and buys little. Chapter 14 shows that adapting <em>more layers</em> at rank 8 buys much more.</li>
+</ul>
+</div>
+</section>
+
+<section class="chapter" id="ch-lr" data-toc="Learning rate">
+<div class="col">
+<div class="chapnum">Chapter 13</div>
+<h2>Learning rate: higher than you think</h2>
+<p>LoRA usually wants a learning rate 5 to 10 times higher than full fine-tuning of the same model: the adapter starts at zero and has few parameters to move. Each table shows the new task and the old one, with the adapter on and off.</p>
+</div>
+@@TABLE:lr_llm@@
+@@TABLE:lr_hyb@@
+<div class="col">
+<p>On both models the trade-off is plain: every step up in learning rate helps the new task and hurts the old one while the adapter is on. The hybrid needs a high rate in only 2 epochs: at 3e-4 it barely learns. The best new-task setting is also the one that moves furthest from the old task. The &ldquo;adapter off&rdquo; column does not move at all: the base model is untouched by any of these runs. The rest of the LLM runs use {{x:best_llm_lr|g}}, and the hybrid runs {{x:best_h_lr|g}}, each chosen here by the new-task score alone.</p>
+</div>
+</section>
+
+<section class="chapter" id="ch-targets" data-toc="Which layers to adapt">
+<div class="col">
+<div class="chapnum">Chapter 14</div>
+<h2>Which layers to adapt</h2>
+<p>The LoRA paper adapted only the query and value projections, and many tutorials still do. Later work (QLoRA, 2023, among others) found that adapting every linear layer works better. Measured:</p>
+</div>
+@@TABLE:targets@@
+<div class="col">
+<ul>
+<li>On the LLM, adapting all four attention matrices at rank 8 ({{x:llm_attn|.3f}}) beats wq + wv at rank 64 ({{x:llm_r64|.3f}}) with a quarter of the parameters. Adding the feed-forward layers brings it to {{x:llm_all|.3f}}, close to the full fine-tune's {{x:llm_full|.3f}} with {{x:llm_train_ratio|.0f}}&times; fewer trainable numbers.</li>
+<li>On the ViT, attention + MLP at rank 8 reaches {{x:vit_all|.1%}}, the same as the full fine-tune ({{x:vit_full|.1%}}), with {{x:vit_train_ratio|.0f}}&times; fewer trainable numbers.</li>
+<li>On the hybrid: {{x:hyb_text_targets}}</li>
+</ul>
+<div class="note why"><h4>Why the feed-forward layers matter</h4><p>Attention decides which tokens a token reads from; the feed-forward layers transform what it read, and they hold two thirds or more of each block's weights. A new style of text or a new set of classes is mostly new <em>content</em>, so the layers that store content need to move too.</p></div>
+</div>
+</section>
+
+<section class="chapter" id="ch-forget" data-toc="Forgetting and the off switch">
+<div class="col">
+<div class="chapnum">Chapter 15</div>
+<h2>Forgetting, and the off switch</h2>
+<p>After learning the new task, how much of the old one is left? Each model's old task is scored again with its old head (the image models) or on its old text (the LLM).</p>
+</div>
+@@TABLE:forget@@
+<div class="widget wide" id="w-trade">
+  <div class="wt">Every run: the new task against the old one</div>
+  <div class="ws">Each dot is one measured run from this tutorial, placed by how well it learned the new task (right is better) and how much of the old task it kept with its adapter on (up is better). Hover a dot for its name and numbers. The dashed line is the old score before fine-tuning, which every LoRA run returns to exactly when switched off.</div>
+  <div class="ctrls"><div class="seg" id="to-model"></div></div>
+  <div class="wbox"><svg id="to-svg" viewBox="0 0 700 300" width="700" style="max-width:100%"></svg></div>
+  <div class="readout" id="to-read">Hover a dot. Red: full fine-tune. Blue: LoRA and its variants. Grey: a new head only. Amber: BatchNorm left in train mode.</div>
+</div>
+<div class="col">
+<p>Two different stories hide in this table.</p>
+<p><strong>With the adapter on, LoRA is not automatically safe.</strong> The adapted LLM is worse at TinyStories ({{x:llm_all_tiny|.2f}}) than the fully fine-tuned one ({{x:llm_full_tiny|.2f}}), because it was trained with a learning rate {{x:lr_ratio_llm|.0f}}&times; higher (chapter 13): it moved less of the model, but moved it hard. On the image models the picture flips: the fully fine-tuned ViT loses {{x:vit_forget_full|.1f}} points on its 100 classes, while the LoRA ViT does not lose any ({{x:vit_lora_fine|.1%}} against {{x:vit_base_fine|.1%}} before). {{x:hyb_text_forget}}</p>
+<p><strong>With the adapter off, nothing is forgotten, exactly.</strong> Every LoRA run in this tutorial gives back the base model's old-task score to the last digit when its adapters are switched off, because the frozen weights never changed. A full fine-tune has no such switch: the old model is gone unless you kept a copy. This is the real promise of LoRA: one base model, many tasks, each one a switch.</p>
+</div>
+<div class="sample"><b>Base model, prompt &ldquo;ROMEO:&rdquo;</b>{{x:sample_base}}</div>
+<div class="sample"><b>LoRA r=8, attention + FFN, adapter on</b>{{x:sample_lora}}</div>
+<div class="sample"><b>Full fine-tune, prompt &ldquo;ROMEO:&rdquo;</b>{{x:sample_full}}</div>
+<div class="sample"><b>Full fine-tune, prompt &ldquo;Once upon a time&rdquo;: the old task</b>{{x:sample_full_tiny}}</div>
+<div class="sample"><b>The LoRA model with its adapter switched off, prompt &ldquo;Once upon a time&rdquo;</b>{{x:sample_lora_off_tiny}}</div>
+<div class="col"><p>The last sample is, token for token, what the original model writes from the same prompt and seed: {{x:samples_identical_text}}. Ten minutes of Shakespeare left no trace in it. The full fine-tune, asked for a children's story, writes a scene from a history play.</p></div>
+</section>
+
+<section class="chapter" id="ch-bn" data-toc="The BatchNorm trap">
+<div class="col">
+<div class="chapnum">Chapter 16</div>
+<h2>The BatchNorm trap: frozen is not frozen</h2>
+<p>The hybrid's conv stages have BatchNorm. Its running mean and variance are <em>buffers</em>, not parameters: <code>requires_grad_(False)</code> does not touch them, and in train mode every forward pass updates them. Freeze the weights, train an adapter with the model in train mode, and the &ldquo;frozen&rdquo; backbone still changes. The lab's training loop has a <code>bn_eval</code> switch that puts every BatchNorm layer in eval mode after <code>model.train()</code>. Measured with it on and off:</p>
+</div>
+@@TABLE:bn@@
+<div class="col"><p>{{x:bn_text}} The Transformers have no BatchNorm (the LLM and the ViT use RMSNorm), which is one reason LoRA was born in that world. For any model with BatchNorm: freeze it explicitly, or you lose the off switch.</p></div>
+</section>
+
+<section class="chapter" id="ch-variants" data-toc="DoRA, PiSSA, LoRA+, rsLoRA">
+<div class="col">
+<div class="chapnum">Chapter 17</div>
+<h2>The variants, measured</h2>
+<p>Four improvements from chapters 3 and 6, each against plain LoRA on the hybrid. The first block uses the learning rate that was best for plain LoRA; the rows after it are the re-runs explained below.</p>
+</div>
+@@TABLE:variants@@
+<div class="col">
+<p>{{x:variants_text}}</p>
+<p>DoRA was also run on the other two models: on the ViT {{x:dora_v|.1%}} against {{x:vit_r8|.1%}} for LoRA at the same rank; on the LLM (attention + FFN) a Shakespeare loss of {{x:dora_llm|.3f}} against {{x:llm_all|.3f}}. The variants were designed and tested on billion-parameter models and longer runs, where their effects are reported as a point or two. At this size and budget most of them are within a run's noise; none hurts, and none replaces the two choices that matter most here: which layers to adapt, and the learning rate.</p>
+</div>
+</section>
+
+<section class="chapter" id="ch-ship" data-toc="Merging and shipping">
+<div class="col">
+<div class="chapnum">Chapter 18</div>
+<h2>Merging and shipping</h2>
+<p>A trained adapter can reach users in two ways. You can <strong>keep it separate</strong>: ship one base model and one small file per task, and switch adapters at run time. Or you can <strong>merge</strong> it: compute the adapted weight once, write it into the layer, and throw the adapter away. In the sticky-note picture from chapter 1, merging is reprinting the page with the notes written into the text. The book is the same thickness as before, it reads like the annotated version, and the notes cannot be peeled off any more.</p>
+<h3>What merging computes</h3>
+<p>While an adapter is attached, every adapted layer runs two paths and adds them: <code>y = W&middot;x + s&middot;B&middot;(A&middot;x)</code>. Merging does that addition once, on the weights instead of on every input:</p>
+<p style="text-align:center;font-family:var(--f-mono);font-size:17px">W&prime; = W + s&middot;B&middot;A &nbsp;&nbsp;&rarr;&nbsp;&nbsp; y = W&prime;&middot;x</p>
+<p>W&prime; has W's shape, so the layer goes back to being a plain <code>nn.Linear</code>. Nothing is added to the model: on this chapter's small test model the adapter adds {{x:mg_adapter_params}} numbers ({{x:mg_params_before_lora}} in all), and after merging the model has {{x:mg_params_after_lora}}, exactly the original count. The bias is not touched. The outputs stay the adapted outputs, up to float rounding: at most {{x:mg_err_max|.0e}} of the output's size, for every method.</p>
+<h3>Is it the same for every method?</h3>
+<p>In <code>lora.py</code>, yes: one <code>merge()</code> serves all five, because it writes <code>adapted_weight()</code> into the layer (chapter 3), and that one function already knows each method's formula. Behind it the formulas differ, and two of them have a catch when you want the original model back or want to ship only the adapter file:</p>
+</div>
+<div class="tablewrap"><table>
+<thead><tr><th>Method</th><th>The merged weight W&prime;</th><th>Thrown away</th><th>Getting the original W back</th><th>Merge error (measured)</th></tr></thead>
+<tbody>
+<tr><td><b class="tl">LoRA</b></td><td>W + (&alpha;/r)&middot;B&middot;A</td><td>A, B</td><td>W&prime; &minus; s&middot;B&middot;A: exact (measured {{x:mg_subtract_lora|.0e}})</td><td>{{x:mg_err_lora|.0e}}</td></tr>
+<tr><td><b class="tr">rsLoRA</b></td><td>W + (&alpha;/&radic;r)&middot;B&middot;A</td><td>A, B</td><td>as LoRA</td><td>{{x:mg_err_rslora|.0e}}</td></tr>
+<tr><td><b class="td2">DoRA</b></td><td>m &middot; V / &#8214;V&#8214;, row by row, with V = W + s&middot;B&middot;A</td><td>A, B and m</td><td><strong>Not by subtraction.</strong> W&prime; &minus; s&middot;B&middot;A missed W by {{x:mg_dora_sub_x|.0f}}&times; W's own size here: the change is a rescaling, not a sum. Keep the original weights.</td><td>{{x:mg_err_dora|.0e}}</td></tr>
+<tr><td><b style="color:var(--warn)">PiSSA</b></td><td>W<sub>res</sub> + s&middot;B&middot;A, where the stored weight is already W<sub>res</sub> = W &minus; s&middot;B&#8320;&middot;A&#8320;</td><td>A, B</td><td>W&prime; &minus; s&middot;B&middot;A + s&middot;B&#8320;&middot;A&#8320;: needs B&#8320;, A&#8320;, the values right after <code>inject</code></td><td>{{x:mg_err_pissa|.0e}}</td></tr>
+<tr><td><b class="tx">LoRA+</b></td><td>as LoRA: the faster B only changed training</td><td>A, B (the optimizer is not part of the model)</td><td>as LoRA</td><td>{{x:mg_err_loraplus|.0e}}</td></tr>
+</tbody></table></div>
+<div class="widget wide" id="w-merge">
+  <div class="wt">Merge it yourself</div>
+  <div class="ws">A 6&times;6 layer with a trained rank-2 adapter, computed live. Pick a method, then merge, unmerge, or try to get the original W back by subtracting the adapter. Hover a cell for its value.</div>
+  <div class="ctrls"><div class="seg lz-kinds" id="mg-kind" aria-label="Method"></div></div>
+  <div class="ctrls"><span class="lz-btns"><button type="button" id="mg-merge">Merge</button><button type="button" id="mg-sub">Get W back by subtracting s&middot;B&middot;A</button><button type="button" id="mg-reset">Reset</button></span></div>
+  <div class="lz-say" id="mg-say" aria-live="polite"></div>
+  <div class="lz-row" id="mg-mats"></div>
+  <div class="readout" id="mg-read"></div>
+  <figure class="code" id="mg-codefig"><figcaption><span class="file">merge.py</span><span class="lines" id="mg-lines"></span><span class="unit" id="mg-unit"></span><button class="copy" type="button">Copy</button></figcaption><pre><code class="language-python" id="mg-code"></code></pre></figure>
+  @@MERGECODE@@
+</div>
+<div class="col">
+<h3>The code</h3>
+<p><code>merge_all(model)</code> from chapter 4 merges in place and keeps each wrapper, so that <code>unmerge_all</code> can switch back while you are still experimenting. To ship, you want the wrappers gone: <code>export_merged</code> replaces every adapter layer with its merged <code>nn.Linear</code>, so the model has the original modules and the original <code>state_dict</code> keys and loads into the original model class with no LoRA code at all. The per-method functions are in the widget above; all of them write their result through this helper:</p>
+</div>
+@@MCODE:as_linear@@
+@@MCODE:export@@
+<div class="col">
+<h3>Two catches</h3>
+<p><strong>DoRA cannot be undone by arithmetic.</strong> LoRA's change is an addition, so subtracting it gives W back to float precision. DoRA's merged rows are rescaled to the lengths m; subtracting s&middot;B&middot;A from them gives a matrix that missed W by {{x:mg_dora_sub_x|.0f}} times W's own size in this test. That is not a problem in practice, because you still have the original checkpoint you started from; just do not plan on getting it back from the merged model.</p>
+<p><strong>A PiSSA adapter file does not apply to the original model.</strong> PiSSA edited the frozen weight at the start, so its A and B are meant for W<sub>res</sub>, not for W. Applied to the original W they were off by {{x:mg_pissa_naive|.0%}} of the weight here. The fix the PiSSA paper gives is to convert before saving: &Delta;W = s&middot;(B&middot;A &minus; B&#8320;&middot;A&#8320;), which needs a copy of B and A taken right after <code>inject</code>. The converted change applied to the original W matched to {{x:mg_pissa_converted|.0e}}, and it has rank at most 2r (measured {{x:mg_pissa_delta_rank}} at r = 4), so it fits in a LoRA file of rank 2r. Merging the PiSSA model itself has no catch: the merged weight is right.</p>
+</div>
+@@MCODE:pissa@@
+<div class="col">
+<h3>Merge, or keep separate?</h3>
+</div>
+<div class="tablewrap"><table>
+<thead><tr><th></th><th>Merged</th><th>Kept separate</th></tr></thead>
+<tbody>
+<tr><td>Speed at run time</td><td>exactly the original model</td><td>one extra small product per adapted layer (r is tiny next to the layer, but it is a second kernel call)</td></tr>
+<tr><td>What you ship</td><td>the whole model, once per task</td><td>the base once, plus a few MB per task</td></tr>
+<tr><td>Switching tasks</td><td>load another whole model</td><td>swap a small file, or keep several loaded and pick per request (S-LoRA, Punica serve thousands on one GPU)</td></tr>
+<tr><td>Off switch</td><td>gone (LoRA can subtract it back if you kept the adapter file)</td><td>exact, as chapter 15 measured</td></tr>
+<tr><td>Code needed to load</td><td>none: an ordinary model</td><td>the LoRA layer (<code>lora.py</code> or a library)</td></tr>
+<tr><td>Best for</td><td>one task, one deployment, every millisecond counts</td><td>many tasks or many customers on one base model</td></tr>
+</tbody></table></div>
+<div class="col">
+<h3>Merging several adapters</h3>
+<p>The changes add up, so nothing stops you from merging two adapters into one model: W&prime; = W + &Delta;W&#8321; + &Delta;W&#8322;. But each adapter was trained while the other was absent, and after merging both are on all the time. A small test on the same toy model: two adapters each learned their own 48 examples perfectly ({{x:mg_two_alone_1|.0%}} and {{x:mg_two_alone_2|.0%}}). Merged into one model together, they scored {{x:mg_two_merged_1|.0%}} and {{x:mg_two_merged_2|.0%}} on those same examples, against {{x:mg_two_base_1|.0%}} and {{x:mg_two_base_2|.0%}} for the model with no adapter. Each adapter disturbed the other's task. This is a toy with random labels, built to show the effect clearly; on real tasks the damage depends on how much the two changes overlap.</p>
+<p>So, for two tasks: keep two adapters and switch them, or train <em>one</em> adapter on both tasks and merge that (chapter 21 does exactly this for detection and segmentation). Methods such as TIES-merging and DARE try to reduce the interference when merging separately trained changes; they are not tested here.</p>
+<div class="note trap"><h4>Quantized base models</h4><p>With QLoRA the base weights are stored in 4 bits and the adapter in 16. Merging needs W in 16 bits first, so the merged model is a 16-bit model, four times the size of the quantized base; quantizing it again rounds the merged weights, and the result is no longer exactly the adapted model. If you serve the 4-bit base, keeping the adapter separate is often the simpler choice. This tutorial does not quantize, so this is not measured here.</p></div>
+<h3>What the files weigh</h3>
+</div>
+@@TABLE:sizes@@
+<div class="col"><p>An LLM adapter covering every attention and feed-forward layer is {{x:adapter_ratio_llm|.0f}}&times; smaller than the model it changes. With rank 1, an adapter is a few kilobytes. Training time, on the other hand, barely changed at this size ({{x:minutes_lora_llm|.0f}} s for the adapter against {{x:minutes_full_llm|.0f}} s for the full fine-tune on the LLM): the forward and backward passes still run through the whole frozen model. What LoRA saves is memory, the gradients and the optimizer state of every frozen weight, and on a large model that is what decides whether fine-tuning fits on a GPU at all.</p></div>
+</section>

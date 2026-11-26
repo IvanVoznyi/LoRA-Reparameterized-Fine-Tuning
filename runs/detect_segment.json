@@ -1,0 +1,53 @@
+{
+ "train_people": 52,
+ "test_people": 11,
+ "base_imagenet": 0.6176,
+ "runs": {
+  "frozen backbone + 2 heads": {
+   "minutes": 0.6796724677085877,
+   "trainable_backbone": 0,
+   "trainable_heads": 590854,
+   "ap50": 0.02899575671852898,
+   "recall_at_0.3": 0.09090909090909091,
+   "precision_at_0.3": 0.0625,
+   "mask_iou": 0.7514763143148608,
+   "people": 11,
+   "imagenet_on": 0.6176
+  },
+  "LoRA r=16 + 2 heads": {
+   "minutes": 2.01928768157959,
+   "trainable_backbone": 373760,
+   "trainable_heads": 590854,
+   "ap50": 0.5418541854185411,
+   "recall_at_0.3": 0.6363636363636364,
+   "precision_at_0.3": 0.4375,
+   "mask_iou": 0.7892708144385997,
+   "people": 11,
+   "imagenet_on": 0.5775,
+   "imagenet_off": 0.6176
+  },
+  "LoRA r=16 + 2 heads + keep the old skill": {
+   "minutes": 3.397471380233765,
+   "trainable_backbone": 373760,
+   "trainable_heads": 590854,
+   "ap50": 0.2088176152046924,
+   "recall_at_0.3": 0.36363636363636365,
+   "precision_at_0.3": 0.23529411764705882,
+   "mask_iou": 0.7777479692972651,
+   "people": 11,
+   "imagenet_on": 0.614,
+   "imagenet_off": 0.6176
+  },
+  "full fine-tune + 2 heads": {
+   "minutes": 2.4189778288205463,
+   "trainable_backbone": 5108200,
+   "trainable_heads": 590854,
+   "ap50": 0.42020702070207094,
+   "recall_at_0.3": 0.5454545454545454,
+   "precision_at_0.3": 0.3333333333333333,
+   "mask_iou": 0.7801723500805582,
+   "people": 11,
+   "imagenet_on": 0.356
+  }
+ }
+}
